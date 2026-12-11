@@ -1,5 +1,25 @@
 import type { Meeting, MeetingTranslation, TaskItem, TaskPriority } from '../types';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+async function parseJsonOrThrow(response: Response, fallbackError: string) {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Esta función requiere el servidor backend conectado. En GitHub Pages (sitio estático), configura la variable VITE_API_BASE_URL apuntando a tu servidor.'
+    );
+  }
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error || fallbackError);
+  }
+  return data;
+}
+
 export interface AnalyzeMeetingResult {
   detectedLanguage: string;
   detectedLanguageCode: string;
@@ -18,7 +38,7 @@ export async function analyzeMeetingApi(
   meeting: Meeting,
   outputLanguage = 'Español'
 ): Promise<AnalyzeMeetingResult> {
-  const response = await fetch('/api/analyze-meeting', {
+  const response = await fetch(apiUrl('/api/analyze-meeting'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -34,11 +54,10 @@ export async function analyzeMeetingApi(
     }),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'No se pudo analizar la reunión.');
-  }
-  return data as AnalyzeMeetingResult;
+  return (await parseJsonOrThrow(
+    response,
+    'No se pudo analizar la reunión.'
+  )) as AnalyzeMeetingResult;
 }
 
 export async function translateMeetingApi(
@@ -47,7 +66,7 @@ export async function translateMeetingApi(
   targetLanguage: string,
   targetLanguageLabel: string
 ): Promise<MeetingTranslation> {
-  const response = await fetch('/api/translate', {
+  const response = await fetch(apiUrl('/api/translate'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -66,26 +85,25 @@ export async function translateMeetingApi(
     }),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'No se pudo traducir la bitácora.');
-  }
-  return data as MeetingTranslation;
+  return (await parseJsonOrThrow(
+    response,
+    'No se pudo traducir la bitácora.'
+  )) as MeetingTranslation;
 }
 
 export async function transcribeAudioFileApi(
   audioBase64: string,
   mimeType: string
 ): Promise<string> {
-  const response = await fetch('/api/transcribe-audio', {
+  const response = await fetch(apiUrl('/api/transcribe-audio'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ audioBase64, mimeType }),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'No se pudo transcribir el archivo de audio.');
-  }
+  const data = await parseJsonOrThrow(
+    response,
+    'No se pudo transcribir el archivo de audio.'
+  );
   return data.transcript as string;
 }

@@ -52,9 +52,87 @@ function formatApiError(err: unknown): { status: number; message: string } {
   };
 }
 
+function isRetryableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('503') ||
+    msg.includes('500') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('fetch failed')
+  );
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries && isRetryableError(err)) {
+        await new Promise((r) => setTimeout(r, 600 * Math.pow(2, attempt)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+async function generateStructuredWithFailover(params: {
+  contents: string;
+  systemInstruction: string;
+  responseSchema: Record<string, unknown>;
+}) {
+  try {
+    return await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: params.contents,
+        config: {
+          systemInstruction: params.systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: params.responseSchema,
+        },
+      })
+    );
+  } catch (primaryErr) {
+    if (!isRetryableError(primaryErr)) throw primaryErr;
+    // Failover to lightweight flash model on transient quota/availability spikes
+    return await withRetry(
+      () =>
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: params.contents,
+          config: {
+            systemInstruction: params.systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: params.responseSchema,
+          },
+        }),
+      1
+    );
+  }
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
+
+  // Allow cross-origin requests when frontend is hosted statically on GitHub Pages
+  app.use('/api', (req, res, next) => {
+    const allowedOrigin = process.env.ALLOWED_ORIGIN || '*';
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -98,74 +176,70 @@ Participantes: ${(participants || []).join(', ') || 'No especificados'}
 Transcripción y notas:
 ${transcriptText}`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateStructuredWithFailover({
         contents: prompt,
-        config: {
-          systemInstruction:
-            'Eres un analista ejecutivo experto en redacción de bitácoras corporativas y gestión de proyectos. Respondes estrictamente en JSON válido, sin emoticones y con alta precisión ejecutiva.',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              detectedLanguage: {
-                type: Type.STRING,
-                description: 'Nombre del idioma original detectado en español (ej. Español, Inglés, Francés, Portugués, Alemán).',
-              },
-              detectedLanguageCode: {
-                type: Type.STRING,
-                description: 'Código ISO 639-1 del idioma original (ej. es, en, fr, pt, de).',
-              },
-              executiveSummary: {
-                type: Type.STRING,
-                description: 'Resumen ejecutivo claro y conciso de 2 a 4 oraciones.',
-              },
-              keyPoints: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    topic: { type: Type.STRING, description: 'Tema breve del punto clave.' },
-                    summary: { type: Type.STRING, description: 'Síntesis precisa del punto discutido.' },
-                  },
-                  required: ['topic', 'summary'],
+        systemInstruction:
+          'Eres un analista ejecutivo experto en redacción de bitácoras corporativas y gestión de proyectos. Respondes estrictamente en JSON válido, sin emoticones y con alta precisión ejecutiva.',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            detectedLanguage: {
+              type: Type.STRING,
+              description:
+                'Nombre del idioma original detectado en español (ej. Español, Inglés, Francés, Portugués, Alemán).',
+            },
+            detectedLanguageCode: {
+              type: Type.STRING,
+              description: 'Código ISO 639-1 del idioma original (ej. es, en, fr, pt, de).',
+            },
+            executiveSummary: {
+              type: Type.STRING,
+              description: 'Resumen ejecutivo claro y conciso de 2 a 4 oraciones.',
+            },
+            keyPoints: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  topic: { type: Type.STRING, description: 'Tema breve del punto clave.' },
+                  summary: { type: Type.STRING, description: 'Síntesis precisa del punto discutido.' },
                 },
-              },
-              decisions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'Lista de decisiones y acuerdos tomados.',
-              },
-              tasks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING, description: 'Acción pendiente clara y accionable.' },
-                    assignee: { type: Type.STRING, description: 'Responsable asignado o Por asignar.' },
-                    priority: {
-                      type: Type.STRING,
-                      description: 'Prioridad estrictamente en minúsculas: alta, media o baja.',
-                    },
-                    dueDate: {
-                      type: Type.STRING,
-                      description: 'Fecha límite sugerida en formato YYYY-MM-DD.',
-                    },
-                  },
-                  required: ['title', 'assignee', 'priority', 'dueDate'],
-                },
+                required: ['topic', 'summary'],
               },
             },
-            required: [
-              'detectedLanguage',
-              'detectedLanguageCode',
-              'executiveSummary',
-              'keyPoints',
-              'decisions',
-              'tasks',
-            ],
+            decisions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Lista de decisiones y acuerdos tomados.',
+            },
+            tasks: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING, description: 'Acción pendiente clara y accionable.' },
+                  assignee: { type: Type.STRING, description: 'Responsable asignado o Por asignar.' },
+                  priority: {
+                    type: Type.STRING,
+                    description: 'Prioridad estrictamente en minúsculas: alta, media o baja.',
+                  },
+                  dueDate: {
+                    type: Type.STRING,
+                    description: 'Fecha límite sugerida en formato YYYY-MM-DD.',
+                  },
+                },
+                required: ['title', 'assignee', 'priority', 'dueDate'],
+              },
+            },
           },
+          required: [
+            'detectedLanguage',
+            'detectedLanguageCode',
+            'executiveSummary',
+            'keyPoints',
+            'decisions',
+            'tasks',
+          ],
         },
       });
 
@@ -223,60 +297,55 @@ Reglas estrictas:
 Contenido JSON a traducir:
 ${JSON.stringify(payloadToTranslate)}`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateStructuredWithFailover({
         contents: prompt,
-        config: {
-          systemInstruction:
-            'Eres un traductor corporativo profesional especializado en actas de reuniones y documentación técnica. Devuelves únicamente JSON válido siguiendo el esquema exacto.',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              executiveSummary: { type: Type.STRING },
-              entries: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    text: { type: Type.STRING },
-                  },
-                  required: ['id', 'text'],
+        systemInstruction:
+          'Eres un traductor corporativo profesional especializado en actas de reuniones y documentación técnica. Devuelves únicamente JSON válido siguiendo el esquema exacto.',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            executiveSummary: { type: Type.STRING },
+            entries: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  text: { type: Type.STRING },
                 },
-              },
-              keyPoints: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    topic: { type: Type.STRING },
-                    summary: { type: Type.STRING },
-                  },
-                  required: ['id', 'topic', 'summary'],
-                },
-              },
-              decisions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              tasks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    title: { type: Type.STRING },
-                  },
-                  required: ['id', 'title'],
-                },
+                required: ['id', 'text'],
               },
             },
-            required: ['title', 'executiveSummary', 'entries', 'keyPoints', 'decisions', 'tasks'],
+            keyPoints: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  topic: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                },
+                required: ['id', 'topic', 'summary'],
+              },
+            },
+            decisions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            tasks: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  title: { type: Type.STRING },
+                },
+                required: ['id', 'title'],
+              },
+            },
           },
+          required: ['title', 'executiveSummary', 'entries', 'keyPoints', 'decisions', 'tasks'],
         },
       });
 
@@ -312,17 +381,19 @@ ${JSON.stringify(payloadToTranslate)}`;
         },
       };
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [
-            audioPart,
-            {
-              text: 'Transcribe este audio de reunión de manera fiel en su idioma original, con puntuación clara y separando párrafos por cambios de idea o hablante cuando sea perceptible.',
-            },
-          ],
-        },
-      });
+      const response = await withRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: {
+            parts: [
+              audioPart,
+              {
+                text: 'Transcribe este audio de reunión de manera fiel en su idioma original, con puntuación clara y separando párrafos por cambios de idea o hablante cuando sea perceptible.',
+              },
+            ],
+          },
+        })
+      );
 
       return res.json({ transcript: (response.text ?? '').trim() });
     } catch (err) {

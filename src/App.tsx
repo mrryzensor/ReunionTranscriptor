@@ -377,6 +377,48 @@ export default function App() {
     []
   );
 
+  const handleUpdateExecutiveSummary = useCallback(
+    (meetingId: string, executiveSummary: string) => {
+      setMeetings((prev) =>
+        prev.map((m) => (m.id === meetingId ? { ...m, executiveSummary } : m))
+      );
+      addToast('Resumen actualizado', 'Los cambios se guardaron en la bitácora.', 'success');
+    },
+    [addToast]
+  );
+
+  const handleAddKeyPoint = useCallback(
+    (meetingId: string, topic: string, summary: string) => {
+      setMeetings((prev) =>
+        prev.map((m) =>
+          m.id === meetingId
+            ? {
+                ...m,
+                keyPoints: [
+                  ...m.keyPoints,
+                  { id: `kp-${Date.now()}`, topic: topic.trim(), summary: summary.trim() },
+                ],
+              }
+            : m
+        )
+      );
+      addToast('Punto clave añadido', topic.trim(), 'success');
+    },
+    [addToast]
+  );
+
+  const handleAddDecision = useCallback(
+    (meetingId: string, decision: string) => {
+      setMeetings((prev) =>
+        prev.map((m) =>
+          m.id === meetingId ? { ...m, decisions: [...m.decisions, decision.trim()] } : m
+        )
+      );
+      addToast('Acuerdo registrado', undefined, 'success');
+    },
+    [addToast]
+  );
+
   const handleDeleteKeyPoint = useCallback(
     (meetingId: string, keyPointId: string) => {
       setMeetings((prev) =>
@@ -779,6 +821,9 @@ export default function App() {
                 setTaskModalState({ open: true, task: task ?? null })
               }
               onToggleTaskStatus={handleToggleTaskStatus}
+              onUpdateExecutiveSummary={handleUpdateExecutiveSummary}
+              onAddKeyPoint={handleAddKeyPoint}
+              onAddDecision={handleAddDecision}
               onDeleteKeyPoint={handleDeleteKeyPoint}
               onDeleteDecision={handleDeleteDecision}
               onToast={addToast}

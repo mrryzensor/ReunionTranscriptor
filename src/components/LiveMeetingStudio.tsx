@@ -41,6 +41,9 @@ interface LiveMeetingStudioProps {
   onOpenUploadAudioModal: () => void;
   onOpenTaskModal: (task?: TaskItem) => void;
   onToggleTaskStatus: (taskId: string) => void;
+  onUpdateExecutiveSummary: (meetingId: string, summary: string) => void;
+  onAddKeyPoint: (meetingId: string, topic: string, summary: string) => void;
+  onAddDecision: (meetingId: string, decision: string) => void;
   onDeleteKeyPoint: (meetingId: string, keyPointId: string) => void;
   onDeleteDecision: (meetingId: string, index: number) => void;
   onToast: (title: string, description?: string, variant?: 'success' | 'info' | 'warning' | 'error') => void;
@@ -64,6 +67,9 @@ export function LiveMeetingStudio({
   onOpenUploadAudioModal,
   onOpenTaskModal,
   onToggleTaskStatus,
+  onUpdateExecutiveSummary,
+  onAddKeyPoint,
+  onAddDecision,
   onDeleteKeyPoint,
   onDeleteDecision,
   onToast,
@@ -75,6 +81,11 @@ export function LiveMeetingStudio({
   const [viewMode, setViewMode] = useState<ViewMode>('original');
   const [rightTab, setRightTab] = useState<RightPanelTab>('resumen');
   const [elapsedSeconds, setElapsedSeconds] = useState(meeting?.durationSeconds ?? 0);
+  const [isEditingSummary, setIsEditingSummary] = useState(false);
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [decisionInput, setDecisionInput] = useState('');
+  const [kpTopic, setKpTopic] = useState('');
+  const [kpSummary, setKpSummary] = useState('');
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef(elapsedSeconds);
@@ -651,16 +662,61 @@ export function LiveMeetingStudio({
             ) : rightTab === 'resumen' ? (
               <div className="space-y-6">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Resumen ejecutivo
-                  </h3>
-                  {displayedSummary ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Resumen ejecutivo
+                    </h3>
+                    {!showTranslated && !isEditingSummary && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSummaryDraft(meeting.executiveSummary);
+                          setIsEditingSummary(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        Editar
+                      </button>
+                    )}
+                  </div>
+
+                  {isEditingSummary && !showTranslated ? (
+                    <div className="mt-2 space-y-2.5">
+                      <textarea
+                        rows={4}
+                        value={summaryDraft}
+                        onChange={(e) => setSummaryDraft(e.target.value)}
+                        placeholder="Redacta el resumen ejecutivo de la reunión..."
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingSummary(false)}
+                          className="rounded-md border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateExecutiveSummary(meeting.id, summaryDraft.trim());
+                            setIsEditingSummary(false);
+                          }}
+                          className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 cursor-pointer"
+                        >
+                          Guardar
+                        </button>
+                      </div>
+                    </div>
+                  ) : displayedSummary ? (
                     <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                       {displayedSummary}
                     </p>
                   ) : (
                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                      Registra intervenciones y pulsa «Extraer puntos y tareas» para redactar automáticamente el resumen ejecutivo, acuerdos y pendientes.
+                      Registra intervenciones y pulsa «Extraer puntos y tareas» o edita manualmente el resumen ejecutivo.
                     </p>
                   )}
                 </div>
@@ -706,17 +762,44 @@ export function LiveMeetingStudio({
                       ))}
                     </ul>
                   )}
+
+                  {!showTranslated && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!decisionInput.trim()) return;
+                        onAddDecision(meeting.id, decisionInput);
+                        setDecisionInput('');
+                      }}
+                      className="mt-4 flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={decisionInput}
+                        onChange={(e) => setDecisionInput(e.target.value)}
+                        placeholder="Agregar acuerdo o decisión..."
+                        className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!decisionInput.trim()}
+                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                      >
+                        Añadir
+                      </button>
+                    </form>
+                  )}
                 </div>
               </div>
             ) : rightTab === 'puntos' ? (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 {displayedKeyPoints.length === 0 ? (
-                  <div className="py-10 text-center">
+                  <div className="py-6 text-center">
                     <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                      Aún no se han extraído puntos clave
+                      Aún no se han registrado puntos clave
                     </p>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      Utiliza «Extraer puntos y tareas» para identificar automáticamente los temas relevantes.
+                      Extrae los puntos automáticamente o agrégalos de forma manual abajo.
                     </p>
                   </div>
                 ) : (
@@ -744,6 +827,43 @@ export function LiveMeetingStudio({
                       </div>
                     ))}
                   </div>
+                )}
+
+                {!showTranslated && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!kpTopic.trim() || !kpSummary.trim()) return;
+                      onAddKeyPoint(meeting.id, kpTopic, kpSummary);
+                      setKpTopic('');
+                      setKpSummary('');
+                    }}
+                    className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5"
+                  >
+                    <input
+                      type="text"
+                      value={kpTopic}
+                      onChange={(e) => setKpTopic(e.target.value)}
+                      placeholder="Tema del punto clave"
+                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={kpSummary}
+                        onChange={(e) => setKpSummary(e.target.value)}
+                        placeholder="Síntesis breve del punto discutido..."
+                        className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!kpTopic.trim() || !kpSummary.trim()}
+                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                      >
+                        Añadir
+                      </button>
+                    </div>
+                  </form>
                 )}
               </div>
             ) : (
