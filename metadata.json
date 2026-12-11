@@ -1,0 +1,10 @@
+{
+  "name": "Bitácora — Notas de Reuniones y Productividad",
+  "description": "Plataforma profesional para tomar notas de reuniones en tiempo real, generar bitácoras ejecutivas, extraer puntos clave y tareas pendientes, y traducir contenido multilingüe.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
